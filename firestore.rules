@@ -1,0 +1,528 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 1: Global deny-by-default safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOrgMember(orgId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/orgs/$(orgId)/members/$(request.auth.uid));
+    }
+
+    function getMemberRole(orgId) {
+      return get(/databases/$(database)/documents/orgs/$(orgId)/members/$(request.auth.uid)).data.role;
+    }
+
+    function isOrgOwnerOrManager(orgId) {
+      return isOrgMember(orgId) && getMemberRole(orgId) in ['owner', 'manager'];
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 120));
+    }
+
+    // --- Entity Validation Blueprints (no existing()/diff() inside helpers) ---
+    function isValidUserProfile(d) {
+      return d.keys().hasAll(['uid', 'activeOrgId', 'displayName', 'email', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'activeOrgId', 'displayName', 'email', 'updatedAt'])
+        && isValidId(d.uid)
+        && d.uid == request.auth.uid
+        && isStringBounded(d.activeOrgId, 0, 128)
+        && d.activeOrgId.matches('^[a-zA-Z0-9_\\-]*$')
+        && isStringBounded(d.displayName, 0, 120)
+        && isStringBounded(d.email, 0, 200)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidOrg(d) {
+      return d.keys().hasAll(['name', 'ownerUid', 'subscriptionTier', 'tiktokAuditState', 'accountLimit', 'seatLimit', 'sampleSeeded', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'ownerUid', 'subscriptionTier', 'tiktokAuditState', 'accountLimit', 'seatLimit', 'stripeCustomerId', 'sampleSeeded', 'createdAt', 'updatedAt'])
+        && isStringBounded(d.name, 2, 120)
+        && isValidId(d.ownerUid)
+        && d.subscriptionTier in ['trial', 'agency', 'enterprise']
+        && d.tiktokAuditState in ['unaudited', 'audited']
+        && d.accountLimit is number && d.accountLimit >= 1 && d.accountLimit <= 1000
+        && d.seatLimit is number && d.seatLimit >= 1 && d.seatLimit <= 1000
+        && (!('stripeCustomerId' in d) || isStringBounded(d.stripeCustomerId, 0, 120))
+        && d.sampleSeeded is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMember(d, orgId, memberUid) {
+      return d.keys().hasAll(['uid', 'orgId', 'role', 'displayName', 'email', 'joinedAt'])
+        && d.keys().hasOnly(['uid', 'orgId', 'role', 'displayName', 'email', 'joinedAt'])
+        && d.uid == memberUid
+        && isValidId(d.uid)
+        && d.orgId == orgId
+        && d.role in ['owner', 'manager', 'agent', 'hr', 'client']
+        && isStringBounded(d.displayName, 1, 120)
+        && isStringBounded(d.email, 1, 200)
+        && d.joinedAt is timestamp;
+    }
+
+    function isValidSocialAccount(d, orgId) {
+      return d.keys().hasAll(['orgId', 'platform', 'externalAccountId', 'displayName', 'accessTokenEnc', 'tokenNonce', 'tokenAuthTag', 'tokenKeyVersion', 'scopes', 'status', 'connectionMode', 'createdBy', 'createdAt'])
+        && d.keys().hasOnly(['orgId', 'platform', 'externalAccountId', 'displayName', 'accessTokenEnc', 'tokenNonce', 'tokenAuthTag', 'tokenKeyVersion', 'scopes', 'status', 'connectionMode', 'createdBy', 'createdAt'])
+        && d.orgId == orgId
+        && d.platform in ['facebook', 'instagram', 'youtube', 'tiktok', 'linkedin', 'x']
+        && isStringBounded(d.externalAccountId, 1, 128)
+        && isStringBounded(d.displayName, 1, 120)
+        && isStringBounded(d.accessTokenEnc, 1, 2048)
+        && isStringBounded(d.tokenNonce, 1, 128)
+        && isStringBounded(d.tokenAuthTag, 1, 128)
+        && d.tokenKeyVersion is number && d.tokenKeyVersion >= 1 && d.tokenKeyVersion <= 100
+        && isValidStringList(d.scopes, 20)
+        && d.status in ['active', 'reauth_required', 'disconnected']
+        && d.connectionMode in ['oauth_sandbox', 'oauth_live']
+        && isValidId(d.createdBy)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidScheduledPost(d, orgId) {
+      return d.keys().hasAll(['orgId', 'socialAccountId', 'platform', 'accountName', 'content', 'publishAt', 'approvalStatus', 'tiktokPrivacy', 'watermarkFreeConfirmed', 'externalPostId', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['orgId', 'socialAccountId', 'platform', 'accountName', 'content', 'publishAt', 'approvalStatus', 'tiktokPrivacy', 'watermarkFreeConfirmed', 'externalPostId', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.orgId == orgId
+        && isValidId(d.socialAccountId)
+        && d.platform in ['facebook', 'instagram', 'youtube', 'tiktok', 'linkedin', 'x']
+        && isStringBounded(d.accountName, 1, 120)
+        && isStringBounded(d.content, 1, 2200)
+        && isStringBounded(d.publishAt, 1, 64)
+        && d.approvalStatus in ['draft', 'pending_client', 'approved', 'rejected', 'published', 'failed']
+        && d.tiktokPrivacy in ['NONE', 'SELF_ONLY', 'PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS']
+        && d.watermarkFreeConfirmed is bool
+        && isStringBounded(d.externalPostId, 0, 128)
+        && isValidId(d.createdBy)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAutomationRule(d, orgId) {
+      return d.keys().hasAll(['orgId', 'name', 'platform', 'triggerType', 'keywords', 'actionType', 'replyTemplate', 'enabled', 'createdBy', 'createdAt'])
+        && d.keys().hasOnly(['orgId', 'name', 'platform', 'triggerType', 'keywords', 'actionType', 'replyTemplate', 'enabled', 'createdBy', 'createdAt'])
+        && d.orgId == orgId
+        && isStringBounded(d.name, 1, 120)
+        && d.platform in ['facebook', 'instagram', 'youtube', 'tiktok', 'linkedin', 'x']
+        && d.triggerType in ['comment_keyword', 'dm_keyword']
+        && isValidStringList(d.keywords, 15) && d.keywords.size() >= 1
+        && d.actionType in ['reply_comment', 'private_reply', 'create_lead']
+        && isStringBounded(d.replyTemplate, 1, 1000)
+        && d.enabled is bool
+        && isValidId(d.createdBy)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidWebhookLog(d, orgId) {
+      return d.keys().hasAll(['orgId', 'platform', 'eventId', 'signatureValid', 'httpStatus', 'summary', 'authorName', 'commentText', 'receivedAt'])
+        && d.keys().hasOnly(['orgId', 'platform', 'eventId', 'signatureValid', 'httpStatus', 'summary', 'authorName', 'commentText', 'receivedAt'])
+        && d.orgId == orgId
+        && d.platform in ['facebook', 'instagram', 'youtube', 'tiktok', 'linkedin', 'x']
+        && isStringBounded(d.eventId, 1, 128)
+        && d.signatureValid is bool
+        && d.httpStatus is number && d.httpStatus >= 200 && d.httpStatus <= 599
+        && isStringBounded(d.summary, 1, 500)
+        && isStringBounded(d.authorName, 0, 120)
+        && isStringBounded(d.commentText, 0, 1000)
+        && d.receivedAt is timestamp;
+    }
+
+    function isValidCrmContact(d, orgId) {
+      return d.keys().hasAll(['orgId', 'platform', 'externalUserId', 'displayName', 'source', 'triggerEventId', 'lastMessage', 'createdAt'])
+        && d.keys().hasOnly(['orgId', 'platform', 'externalUserId', 'displayName', 'source', 'triggerEventId', 'lastMessage', 'createdAt'])
+        && d.orgId == orgId
+        && d.platform in ['facebook', 'instagram', 'youtube', 'tiktok', 'linkedin', 'x', 'manual']
+        && isStringBounded(d.externalUserId, 0, 128)
+        && isStringBounded(d.displayName, 1, 120)
+        && d.source in ['comment_trigger', 'dm_trigger', 'manual']
+        && isStringBounded(d.triggerEventId, 0, 128)
+        && (d.source == 'manual' || d.triggerEventId.size() >= 1)
+        && isStringBounded(d.lastMessage, 0, 500)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidCrmDeal(d, orgId) {
+      return d.keys().hasAll(['orgId', 'contactId', 'contactName', 'title', 'stage', 'valueCents', 'updatedAt'])
+        && d.keys().hasOnly(['orgId', 'contactId', 'contactName', 'title', 'stage', 'valueCents', 'updatedAt'])
+        && d.orgId == orgId
+        && isValidId(d.contactId)
+        && isStringBounded(d.contactName, 1, 120)
+        && isStringBounded(d.title, 1, 160)
+        && d.stage in ['new', 'contacted', 'proposal', 'won', 'lost']
+        && d.valueCents is number && d.valueCents >= 0 && d.valueCents <= 1000000000
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidHrmEmployee(d, orgId) {
+      return d.keys().hasAll(['orgId', 'fullName', 'roleTitle', 'hourlyRateCents', 'active', 'createdAt'])
+        && d.keys().hasOnly(['orgId', 'fullName', 'roleTitle', 'hourlyRateCents', 'active', 'createdAt'])
+        && d.orgId == orgId
+        && isStringBounded(d.fullName, 1, 120)
+        && isStringBounded(d.roleTitle, 1, 120)
+        && d.hourlyRateCents is number && d.hourlyRateCents >= 0 && d.hourlyRateCents <= 5000000
+        && d.active is bool
+        && d.createdAt is timestamp;
+    }
+
+    function isValidHrmAttendance(d, orgId) {
+      return d.keys().hasAll(['orgId', 'employeeId', 'employeeName', 'clockInMs', 'clockOutMs', 'dateLabel', 'createdAt'])
+        && d.keys().hasOnly(['orgId', 'employeeId', 'employeeName', 'clockInMs', 'clockOutMs', 'dateLabel', 'createdAt'])
+        && d.orgId == orgId
+        && isValidId(d.employeeId)
+        && isStringBounded(d.employeeName, 1, 120)
+        && d.clockInMs is number && d.clockInMs > 0
+        && d.clockOutMs is number && d.clockOutMs > d.clockInMs
+        && isStringBounded(d.dateLabel, 1, 32)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidHrmTask(d, orgId) {
+      return d.keys().hasAll(['orgId', 'employeeName', 'platformLabel', 'title', 'status', 'dueDate', 'createdAt'])
+        && d.keys().hasOnly(['orgId', 'employeeName', 'platformLabel', 'title', 'status', 'dueDate', 'createdAt'])
+        && d.orgId == orgId
+        && isStringBounded(d.employeeName, 1, 120)
+        && isStringBounded(d.platformLabel, 0, 64)
+        && isStringBounded(d.title, 1, 200)
+        && d.status in ['todo', 'in_progress', 'done']
+        && isStringBounded(d.dueDate, 0, 32)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidOutboundAction(d, orgId) {
+      return d.keys().hasAll(['orgId', 'actionType', 'platform', 'socialAccountId', 'triggerEventId', 'targetCommentId', 'authorName', 'messageText', 'windowAllowed', 'windowReason', 'quotaCost', 'filterStatus', 'filterReason', 'filterConfidence', 'dispatchStatus', 'externalCommentId', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['orgId', 'actionType', 'platform', 'socialAccountId', 'triggerEventId', 'targetCommentId', 'authorName', 'messageText', 'windowAllowed', 'windowReason', 'quotaCost', 'filterStatus', 'filterReason', 'filterConfidence', 'dispatchStatus', 'externalCommentId', 'createdAt', 'updatedAt'])
+        && d.orgId == orgId
+        && d.actionType in ['comment_reply', 'private_reply', 'publish']
+        && d.platform in ['facebook', 'instagram', 'youtube', 'tiktok', 'linkedin', 'x']
+        && isStringBounded(d.socialAccountId, 1, 128)
+        && isStringBounded(d.triggerEventId, 1, 128)
+        && isStringBounded(d.targetCommentId, 0, 128)
+        && isStringBounded(d.authorName, 0, 120)
+        && isStringBounded(d.messageText, 1, 2000)
+        && d.windowAllowed is bool
+        && isStringBounded(d.windowReason, 0, 240)
+        && d.quotaCost is number && d.quotaCost >= 0 && d.quotaCost <= 10000
+        && d.filterStatus in ['pending', 'approved', 'rejected', 'quarantined']
+        && isStringBounded(d.filterReason, 0, 400)
+        && d.filterConfidence is number && d.filterConfidence >= 0 && d.filterConfidence <= 1
+        && d.dispatchStatus in ['queued', 'sent', 'failed', 'blocked']
+        && isStringBounded(d.externalCommentId, 0, 128)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidQuotaUsage(d, orgId) {
+      return d.keys().hasAll(['orgId', 'platform', 'dayPt', 'bucket', 'unitsUsed', 'unitsLimit', 'updatedAt'])
+        && d.keys().hasOnly(['orgId', 'platform', 'dayPt', 'bucket', 'unitsUsed', 'unitsLimit', 'updatedAt'])
+        && d.orgId == orgId
+        && d.platform in ['youtube', 'meta', 'tiktok']
+        && isStringBounded(d.dayPt, 8, 16)
+        && d.bucket in ['default', 'search', 'videos_insert']
+        && d.unitsUsed is number && d.unitsUsed >= 0 && d.unitsUsed <= 1000000
+        && d.unitsLimit is number && d.unitsLimit >= 1 && d.unitsLimit <= 1000000
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidIncident(d, orgId) {
+      return d.keys().hasAll(['orgId', 'invariantId', 'message', 'acknowledged', 'createdAt'])
+        && d.keys().hasOnly(['orgId', 'invariantId', 'message', 'acknowledged', 'createdAt'])
+        && d.orgId == orgId
+        && isStringBounded(d.invariantId, 1, 32)
+        && isStringBounded(d.message, 1, 500)
+        && d.acknowledged is bool
+        && d.createdAt is timestamp;
+    }
+
+    // --- Private User Profiles (PII Isolated) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeOrgId', 'displayName', 'email', 'updatedAt']);
+    }
+
+    // --- Multi-Tenant Organizations ---
+    match /orgs/{orgId} {
+      allow get: if isValidId(orgId) && isOrgMember(orgId);
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerified() && isValidId(orgId)
+        && isValidOrg(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/orgs/$(orgId)/members/$(request.auth.uid)).data.role == 'owner';
+      allow update: if isVerified() && isValidId(orgId)
+        && isValidOrg(incoming())
+        && isOrgOwnerOrManager(orgId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subscriptionTier', 'tiktokAuditState', 'accountLimit', 'seatLimit', 'stripeCustomerId', 'sampleSeeded', 'updatedAt']);
+
+      // Members subcollection (Master Gate source of truth)
+      match /members/{memberUid} {
+        allow get: if isValidId(orgId) && isValidId(memberUid) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(memberUid)
+          && isValidMember(incoming(), orgId, memberUid)
+          && incoming().joinedAt == request.time
+          && (
+            (memberUid == request.auth.uid && incoming().role == 'owner'
+              && getAfter(/databases/$(database)/documents/orgs/$(orgId)).data.ownerUid == request.auth.uid)
+            || isOrgOwnerOrManager(orgId)
+          );
+        allow update: if isVerified() && isValidId(orgId) && isValidId(memberUid)
+          && isValidMember(incoming(), orgId, memberUid)
+          && isOrgOwnerOrManager(orgId)
+          && incoming().uid == existing().uid
+          && incoming().orgId == existing().orgId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(memberUid)
+          && isOrgOwnerOrManager(orgId)
+          && memberUid != get(/databases/$(database)/documents/orgs/$(orgId)).data.ownerUid;
+      }
+
+      // Social Accounts (encrypted tokens only — INV-0.2)
+      match /socialAccounts/{accountId} {
+        allow get: if isValidId(orgId) && isValidId(accountId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(accountId)
+          && isValidSocialAccount(incoming(), orgId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && isOrgOwnerOrManager(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(accountId)
+          && isValidSocialAccount(incoming(), orgId)
+          && isOrgOwnerOrManager(orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'displayName', 'accessTokenEnc', 'tokenNonce', 'tokenAuthTag', 'tokenKeyVersion', 'scopes']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(accountId) && isOrgOwnerOrManager(orgId);
+      }
+
+      // Scheduled Posts
+      match /scheduledPosts/{postId} {
+        allow get: if isValidId(orgId) && isValidId(postId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(postId)
+          && isValidScheduledPost(incoming(), orgId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(postId)
+          && isValidScheduledPost(incoming(), orgId)
+          && isOrgMember(orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isOrgOwnerOrManager(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'publishAt', 'approvalStatus', 'tiktokPrivacy', 'watermarkFreeConfirmed', 'externalPostId', 'updatedAt']))
+            || (getMemberRole(orgId) in ['client', 'agent'] && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'updatedAt']))
+          );
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(postId) && isOrgOwnerOrManager(orgId);
+      }
+
+      // Automation Rules
+      match /automationRules/{ruleId} {
+        allow get: if isValidId(orgId) && isValidId(ruleId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(ruleId)
+          && isValidAutomationRule(incoming(), orgId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && isOrgOwnerOrManager(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(ruleId)
+          && isValidAutomationRule(incoming(), orgId)
+          && isOrgOwnerOrManager(orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'keywords', 'actionType', 'replyTemplate', 'enabled']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(ruleId) && isOrgOwnerOrManager(orgId);
+      }
+
+      // Webhook Logs (append-only audit)
+      match /webhookLogs/{logId} {
+        allow get: if isValidId(orgId) && isValidId(logId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(logId)
+          && isValidWebhookLog(incoming(), orgId)
+          && incoming().receivedAt == request.time
+          && isOrgMember(orgId);
+      }
+
+      // CRM Contacts
+      match /crmContacts/{contactId} {
+        allow get: if isValidId(orgId) && isValidId(contactId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(contactId)
+          && isValidCrmContact(incoming(), orgId)
+          && incoming().createdAt == request.time
+          && isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(contactId)
+          && isValidCrmContact(incoming(), orgId)
+          && isOrgMember(orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastMessage']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(contactId) && isOrgOwnerOrManager(orgId);
+      }
+
+      // CRM Deals
+      match /crmDeals/{dealId} {
+        allow get: if isValidId(orgId) && isValidId(dealId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(dealId)
+          && isValidCrmDeal(incoming(), orgId)
+          && incoming().updatedAt == request.time
+          && isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(dealId)
+          && isValidCrmDeal(incoming(), orgId)
+          && isOrgMember(orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().contactId == existing().contactId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'title', 'valueCents', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(dealId) && isOrgOwnerOrManager(orgId);
+      }
+
+      // HRM Employees
+      match /hrmEmployees/{employeeId} {
+        allow get: if isValidId(orgId) && isValidId(employeeId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(employeeId)
+          && isValidHrmEmployee(incoming(), orgId)
+          && incoming().createdAt == request.time
+          && isOrgMember(orgId) && getMemberRole(orgId) in ['owner', 'manager', 'hr'];
+        allow update: if isVerified() && isValidId(orgId) && isValidId(employeeId)
+          && isValidHrmEmployee(incoming(), orgId)
+          && isOrgMember(orgId) && getMemberRole(orgId) in ['owner', 'manager', 'hr']
+          && incoming().orgId == existing().orgId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'roleTitle', 'hourlyRateCents', 'active']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(employeeId) && isOrgOwnerOrManager(orgId);
+      }
+
+      // HRM Attendance
+      match /hrmAttendance/{attendanceId} {
+        allow get: if isValidId(orgId) && isValidId(attendanceId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(attendanceId)
+          && isValidHrmAttendance(incoming(), orgId)
+          && incoming().createdAt == request.time
+          && isOrgMember(orgId);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(attendanceId)
+          && isOrgMember(orgId) && getMemberRole(orgId) in ['owner', 'manager', 'hr'];
+      }
+
+      // HRM Tasks
+      match /hrmTasks/{taskId} {
+        allow get: if isValidId(orgId) && isValidId(taskId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(taskId)
+          && isValidHrmTask(incoming(), orgId)
+          && incoming().createdAt == request.time
+          && isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(taskId)
+          && isValidHrmTask(incoming(), orgId)
+          && isOrgMember(orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'employeeName', 'dueDate']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(taskId) && isOrgOwnerOrManager(orgId);
+      }
+
+      // Outbound Actions (Compliance Spine — INV-1, INV-2, INV-5, INV-9)
+      match /outboundActions/{actionId} {
+        allow get: if isValidId(orgId) && isValidId(actionId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(actionId)
+          && isValidOutboundAction(incoming(), orgId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(actionId)
+          && isValidOutboundAction(incoming(), orgId)
+          && isOrgMember(orgId)
+          && existing().dispatchStatus != 'sent'
+          && incoming().orgId == existing().orgId
+          && incoming().triggerEventId == existing().triggerEventId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['filterStatus', 'filterReason', 'dispatchStatus', 'externalCommentId', 'updatedAt']);
+      }
+
+      // Quota Usage (PT-day buckets — INV-5)
+      match /quotaUsage/{quotaId} {
+        allow get: if isValidId(orgId) && isValidId(quotaId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(quotaId)
+          && isValidQuotaUsage(incoming(), orgId)
+          && incoming().updatedAt == request.time
+          && isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(quotaId)
+          && isValidQuotaUsage(incoming(), orgId)
+          && isOrgMember(orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().platform == existing().platform
+          && incoming().dayPt == existing().dayPt
+          && incoming().bucket == existing().bucket
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['unitsUsed', 'unitsLimit', 'updatedAt']);
+      }
+
+      // Incidents
+      match /incidents/{incidentId} {
+        allow get: if isValidId(orgId) && isValidId(incidentId) && isOrgMember(orgId);
+        allow list: if isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(incidentId)
+          && isValidIncident(incoming(), orgId)
+          && incoming().createdAt == request.time
+          && isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(incidentId)
+          && isValidIncident(incoming(), orgId)
+          && isOrgOwnerOrManager(orgId)
+          && incoming().orgId == existing().orgId
+          && incoming().invariantId == existing().invariantId
+          && incoming().message == existing().message
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledged']);
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+name: Compliance Invariants (INV-1..10)
+on: [push, pull_request]
+
+jobs:
+  invariant-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: INV-8 No service_role in browser code
+        run: |
+          if grep -rnE "service_role|SUPABASE_SERVICE_ROLE_KEY|TOKEN_VAULT_KEY|META_APP_SECRET" src/; then
+            echo "INV-8 VIOLATION: Privileged secret referenced in client src/"
+            exit 1
+          fi
+      - name: INV-0.3 No forbidden engagement billing strings
+        run: |
+          if grep -rniE "engagement package|buy likes|buy followers|vote bot|auto-like|auto vote|proxy rotation" server/ src/data/; then
+            echo "INV-0.3/INV-0.1 VIOLATION: Prohibited string detected outside refusal rules"
+            exit 1
+          fi
+      - name: INV-7 Verify Firestore rules deny-by-default safety net
+        run: |
+          grep -q "allow read, write: if false;" firestore.rules
+      - name: TypeScript & lint verification
+        run: npm run lint

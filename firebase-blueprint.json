@@ -1,0 +1,317 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private workspace index for an authenticated user (PII isolated per user UID).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activeOrgId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "activeOrgId", "displayName", "email", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Top-level tenant workspace matching organizations table in SMM-CRM-HRM-BLUEPRINT-001.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subscriptionTier": { "type": "string", "enum": ["trial", "agency", "enterprise"] },
+        "tiktokAuditState": { "type": "string", "enum": ["unaudited", "audited"] },
+        "accountLimit": { "type": "number" },
+        "seatLimit": { "type": "number" },
+        "stripeCustomerId": { "type": "string", "maxLength": 120 },
+        "sampleSeeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerUid", "subscriptionTier", "tiktokAuditState", "accountLimit", "seatLimit", "sampleSeeded", "createdAt", "updatedAt"]
+    },
+    "OrgMember": {
+      "title": "OrgMember",
+      "description": "Membership document granting RBAC access within an organization.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "manager", "agent", "hr", "client"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "orgId", "role", "displayName", "email", "joinedAt"]
+    },
+    "SocialAccount": {
+      "title": "SocialAccount",
+      "description": "Connected platform account storing AES-256-GCM ciphertext and nonce only (INV-0.2).",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "enum": ["facebook", "instagram", "youtube", "tiktok"] },
+        "externalAccountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "accessTokenEnc": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "tokenNonce": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tokenAuthTag": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tokenKeyVersion": { "type": "number" },
+        "scopes": { "type": "array", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "reauth_required", "disconnected"] },
+        "connectionMode": { "type": "string", "enum": ["oauth_sandbox", "oauth_live"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "platform", "externalAccountId", "displayName", "accessTokenEnc", "tokenNonce", "tokenAuthTag", "tokenKeyVersion", "scopes", "status", "connectionMode", "createdBy", "createdAt"]
+    },
+    "ScheduledPost": {
+      "title": "ScheduledPost",
+      "description": "Scheduled social post with client approval state and TikTok compliance metadata.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "socialAccountId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "enum": ["facebook", "instagram", "youtube", "tiktok"] },
+        "accountName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2200 },
+        "publishAt": { "type": "string", "maxLength": 64 },
+        "approvalStatus": { "type": "string", "enum": ["draft", "pending_client", "approved", "rejected", "published", "failed"] },
+        "tiktokPrivacy": { "type": "string", "enum": ["NONE", "SELF_ONLY", "PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS"] },
+        "watermarkFreeConfirmed": { "type": "boolean" },
+        "externalPostId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "socialAccountId", "platform", "accountName", "content", "publishAt", "approvalStatus", "tiktokPrivacy", "watermarkFreeConfirmed", "externalPostId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AutomationRule": {
+      "title": "AutomationRule",
+      "description": "Keyword rule converting user-initiated events into CRM contacts and outbound actions.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "platform": { "type": "string", "enum": ["facebook", "instagram", "youtube", "tiktok"] },
+        "triggerType": { "type": "string", "enum": ["comment_keyword", "dm_keyword"] },
+        "keywords": { "type": "array", "maxLength": 15 },
+        "actionType": { "type": "string", "enum": ["reply_comment", "private_reply", "create_lead"] },
+        "replyTemplate": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "enabled": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "name", "platform", "triggerType", "keywords", "actionType", "replyTemplate", "enabled", "createdBy", "createdAt"]
+    },
+    "WebhookLog": {
+      "title": "WebhookLog",
+      "description": "Audit record of every incoming webhook verification attempt (INV-6).",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "enum": ["facebook", "instagram", "youtube", "tiktok"] },
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "signatureValid": { "type": "boolean" },
+        "httpStatus": { "type": "number" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "commentText": { "type": "string", "maxLength": 1000 },
+        "receivedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "platform", "eventId", "signatureValid", "httpStatus", "summary", "authorName", "commentText", "receivedAt"]
+    },
+    "CrmContact": {
+      "title": "CrmContact",
+      "description": "CRM lead record; reactive leads require a non-empty triggerEventId (INV-1).",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "enum": ["facebook", "instagram", "youtube", "tiktok", "manual"] },
+        "externalUserId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "source": { "type": "string", "enum": ["comment_trigger", "dm_trigger", "manual"] },
+        "triggerEventId": { "type": "string", "maxLength": 128 },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "platform", "externalUserId", "displayName", "source", "triggerEventId", "lastMessage", "createdAt"]
+    },
+    "CrmDeal": {
+      "title": "CrmDeal",
+      "description": "CRM Kanban pipeline deal linked to a contact.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contactId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contactName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "stage": { "type": "string", "enum": ["new", "contacted", "proposal", "won", "lost"] },
+        "valueCents": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "contactId", "contactName", "title", "stage", "valueCents", "updatedAt"]
+    },
+    "HrmEmployee": {
+      "title": "HrmEmployee",
+      "description": "Agency employee record for attendance and payroll calculations.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "roleTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "hourlyRateCents": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "fullName", "roleTitle", "hourlyRateCents", "active", "createdAt"]
+    },
+    "HrmAttendance": {
+      "title": "HrmAttendance",
+      "description": "Employee clock-in and clock-out shift with positive duration constraint.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clockInMs": { "type": "number" },
+        "clockOutMs": { "type": "number" },
+        "dateLabel": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "employeeId", "employeeName", "clockInMs", "clockOutMs", "dateLabel", "createdAt"]
+    },
+    "HrmTask": {
+      "title": "HrmTask",
+      "description": "Operational task assigned to an employee and optional social account.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "platformLabel": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "done"] },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "employeeName", "platformLabel", "title", "status", "dueDate", "createdAt"]
+    },
+    "OutboundAction": {
+      "title": "OutboundAction",
+      "description": "Central compliance spine auditing every outbound platform action (INV-1, INV-2, INV-5, INV-9).",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actionType": { "type": "string", "enum": ["comment_reply", "private_reply", "publish"] },
+        "platform": { "type": "string", "enum": ["facebook", "instagram", "youtube", "tiktok"] },
+        "socialAccountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "triggerEventId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetCommentId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "messageText": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "windowAllowed": { "type": "boolean" },
+        "windowReason": { "type": "string", "maxLength": 240 },
+        "quotaCost": { "type": "number" },
+        "filterStatus": { "type": "string", "enum": ["pending", "approved", "rejected", "quarantined"] },
+        "filterReason": { "type": "string", "maxLength": 400 },
+        "filterConfidence": { "type": "number" },
+        "dispatchStatus": { "type": "string", "enum": ["queued", "sent", "failed", "blocked"] },
+        "externalCommentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "actionType", "platform", "socialAccountId", "triggerEventId", "targetCommentId", "authorName", "messageText", "windowAllowed", "windowReason", "quotaCost", "filterStatus", "filterReason", "filterConfidence", "dispatchStatus", "externalCommentId", "createdAt", "updatedAt"]
+    },
+    "QuotaUsage": {
+      "title": "QuotaUsage",
+      "description": "Daily PT-day quota bucket tracker for YouTube Data API v3 (INV-5).",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "enum": ["youtube", "meta", "tiktok"] },
+        "dayPt": { "type": "string", "minLength": 8, "maxLength": 16 },
+        "bucket": { "type": "string", "enum": ["default", "search", "videos_insert"] },
+        "unitsUsed": { "type": "number" },
+        "unitsLimit": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "platform", "dayPt", "bucket", "unitsUsed", "unitsLimit", "updatedAt"]
+    },
+    "Incident": {
+      "title": "Incident",
+      "description": "Compliance incident record requiring human acknowledgment.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invariantId": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "acknowledged": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "invariantId", "message", "acknowledged", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user workspace pointer isolated to the owning UID."
+    },
+    "/orgs/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Tenant organization root document."
+    },
+    "/orgs/{orgId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/OrgMember" },
+      "description": "RBAC membership records gating all tenant subcollections."
+    },
+    "/orgs/{orgId}/socialAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/SocialAccount" },
+      "description": "Encrypted OAuth social accounts."
+    },
+    "/orgs/{orgId}/scheduledPosts/{postId}": {
+      "schema": { "$ref": "#/entities/ScheduledPost" },
+      "description": "Scheduled posts and client portal approvals."
+    },
+    "/orgs/{orgId}/automationRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/AutomationRule" },
+      "description": "Keyword-triggered compliant automation rules."
+    },
+    "/orgs/{orgId}/webhookLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WebhookLog" },
+      "description": "Incoming webhook HMAC verification audit trail."
+    },
+    "/orgs/{orgId}/crmContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/CrmContact" },
+      "description": "CRM leads created from user-initiated triggers or manual entry."
+    },
+    "/orgs/{orgId}/crmDeals/{dealId}": {
+      "schema": { "$ref": "#/entities/CrmDeal" },
+      "description": "CRM Kanban pipeline deals."
+    },
+    "/orgs/{orgId}/hrmEmployees/{employeeId}": {
+      "schema": { "$ref": "#/entities/HrmEmployee" },
+      "description": "Agency staff directory."
+    },
+    "/orgs/{orgId}/hrmAttendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/HrmAttendance" },
+      "description": "Clock-in and clock-out attendance shifts."
+    },
+    "/orgs/{orgId}/hrmTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/HrmTask" },
+      "description": "Agency operational tasks."
+    },
+    "/orgs/{orgId}/outboundActions/{actionId}": {
+      "schema": { "$ref": "#/entities/OutboundAction" },
+      "description": "Compliance spine auditing all outbound actions."
+    },
+    "/orgs/{orgId}/quotaUsage/{quotaId}": {
+      "schema": { "$ref": "#/entities/QuotaUsage" },
+      "description": "PT-day API quota budget tracking."
+    },
+    "/orgs/{orgId}/incidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/Incident" },
+      "description": "Runtime invariant incidents."
+    }
+  }
+}

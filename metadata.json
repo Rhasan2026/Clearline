@@ -1,0 +1,6 @@
+{
+  "name": "Clearline",
+  "description": "Compliance-first multi-tenant SMM, CRM, and HRM SaaS enforcing official platform API invariants, HMAC webhook verification, AES-256-GCM token vaulting, content moderation, Meta messaging windows, and YouTube PT-day quota budgeting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
