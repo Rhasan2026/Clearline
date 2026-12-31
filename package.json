@@ -12,7 +12,8 @@
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
     "test": "tsx tests/sandbox.test.ts",
-    "test:api": "tsx tests/api-integration.test.ts"
+    "test:api": "tsx tests/api-integration.test.ts",
+    "test:proofing": "tsx tests/proofing-e2e.test.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

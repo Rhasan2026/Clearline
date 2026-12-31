@@ -220,6 +220,69 @@ app.post('/api/oauth/authorize-url', (req: Request, res: Response) => {
   res.json(buildOAuthAuthorizeUrl(parsed.data));
 });
 
+// Safe OAuth 2.0 Redirect Landing Handler (validates provider, escapes output, never echoes raw auth codes)
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const VALID_OAUTH_PLATFORMS: Record<string, string> = {
+  instagram: 'Instagram Business',
+  facebook: 'Facebook Page',
+  youtube: 'YouTube Data API v3',
+  tiktok: 'TikTok Direct Post',
+  linkedin: 'LinkedIn',
+  x: 'X (Twitter)',
+};
+
+app.get('/api/oauth/callback/:provider', (req: Request, res: Response) => {
+  const providerKey = String(req.params.provider || '').toLowerCase();
+  const providerLabel = VALID_OAUTH_PLATFORMS[providerKey];
+  if (!providerLabel) {
+    res.status(404).json({ error: 'Unknown OAuth provider.' });
+    return;
+  }
+
+  const rawError = typeof req.query.error === 'string' ? req.query.error.slice(0, 120) : '';
+  const rawErrorDesc = typeof req.query.error_description === 'string' ? req.query.error_description.slice(0, 240) : '';
+  const hasCode = typeof req.query.code === 'string' && req.query.code.trim().length > 0;
+  const rawState = typeof req.query.state === 'string' ? req.query.state.slice(0, 64) : '';
+  const safeStatePrefix = rawState ? `${escapeHtml(rawState.slice(0, 10))}…` : 'not provided';
+
+  const statusCode = rawError ? 400 : 200;
+  const heading = rawError
+    ? `${escapeHtml(providerLabel)} authorization cancelled or denied`
+    : hasCode
+      ? `${escapeHtml(providerLabel)} callback received`
+      : `${escapeHtml(providerLabel)} callback endpoint ready`;
+  const detail = rawError
+    ? `Error: ${escapeHtml(rawError)}${rawErrorDesc ? ` — ${escapeHtml(rawErrorDesc)}` : ''}.`
+    : hasCode
+      ? 'Authorization code received safely by the server callback handler (never echoed or logged). Configure the matching server-side client secret to complete token exchange into the AES-256-GCM vault.'
+      : 'This callback URL is active and ready to receive OAuth 2.0 redirects from the official developer portal.';
+
+  res
+    .status(statusCode)
+    .set('Cache-Control', 'no-store')
+    .type('text/html')
+    .send(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Clearline — ${escapeHtml(providerLabel)} OAuth Callback</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 24px;color:#0f172a;line-height:1.6;background:#f8fafc}.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:28px}h1{font-size:20px;margin:0 0 10px}.meta{font-size:12px;color:#64748b;font-family:ui-monospace,monospace;margin:16px 0 0;padding-top:12px;border-top:1px solid #e2e8f0}.links{margin-top:20px;display:flex;gap:16px;font-size:14px}a{color:#1d4ed8;text-decoration:none}a:hover{text-decoration:underline}</style></head>
+<body>
+<div class="card">
+<h1>${heading}</h1>
+<p style="font-size:14px;color:#334155;margin:0;">${detail}</p>
+<p class="meta">Provider: ${escapeHtml(providerKey)} · State ref: ${safeStatePrefix} · Mode: no-store</p>
+<div class="links"><a href="/#/accounts">Open Accounts &amp; Quota</a><a href="/#/explorer">Open API Explorer</a></div>
+</div>
+</body></html>`);
+});
+
 // Safe Server-Side Read-Only YouTube Data API v3 Proxy (INV-9 compliant)
 app.post('/api/explorer/youtube-channels', async (req: Request, res: Response) => {
   const schema = z.object({
@@ -803,7 +866,7 @@ app.get('/api/invariants/scan', (_req: Request, res: Response) => {
   res.json(runStaticInvariantScan(__dirname));
 });
 
-// §14.4 Complete 7-Step Live Compliance Verification Runner
+// §14.4 Complete 7-Step Live Compliance Verification Runner (all 6 platforms + scenario controls)
 app.post('/api/demo/run-seven-step', async (req: Request, res: Response) => {
   const schema = z.object({
     authorName: z.string().min(1).max(120).default('Maya Lin'),
@@ -812,7 +875,11 @@ app.post('/api/demo/run-seven-step', async (req: Request, res: Response) => {
     keyword: z.string().min(1).max(60).default('pricing'),
     currentYoutubeUsedUnits: z.number().int().min(0).default(150),
     useGeminiReview: z.boolean().optional().default(false),
-    platform: z.enum(['instagram', 'facebook']).default('instagram'),
+    platform: z.enum(['instagram', 'facebook', 'youtube', 'tiktok', 'linkedin', 'x']).default('instagram'),
+    messageType: z.enum(['private_reply', 'standard_dm', 'comment_reply']).optional().default('private_reply'),
+    commentAgeHours: z.number().min(0).max(720).optional().default(0),
+    isPageToPage: z.boolean().optional().default(false),
+    alreadyReplied: z.boolean().optional().default(false),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -821,14 +888,17 @@ app.post('/api/demo/run-seven-step', async (req: Request, res: Response) => {
   }
 
   const d = parsed.data;
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const eventCreatedIso = new Date(nowMs - d.commentAgeHours * 3600000).toISOString();
   const eventId = `evt_${crypto.randomBytes(6).toString('hex')}`;
   const triggerEventId = `trg_${crypto.randomBytes(6).toString('hex')}`;
   const targetCommentId = `cmt_${crypto.randomBytes(6).toString('hex')}`;
+  const isMeta = d.platform === 'instagram' || d.platform === 'facebook';
 
-  // Step 1: Raw Meta webhook arrival + timingSafeEqual HMAC-SHA256 verification
+  // Step 1: Raw webhook arrival + timingSafeEqual HMAC-SHA256 verification
   const rawBody = Buffer.from(
-    JSON.stringify({ eventId, platform: d.platform, authorName: d.authorName, commentText: d.commentText, createdAt: nowIso }),
+    JSON.stringify({ eventId, platform: d.platform, authorName: d.authorName, commentText: d.commentText, createdAt: eventCreatedIso }),
     'utf8',
   );
   const sigHeader = signRawWebhook(rawBody);
@@ -842,9 +912,9 @@ app.post('/api/demo/run-seven-step', async (req: Request, res: Response) => {
   // Step 3: Trigger traceability prepared for Firestore crmContacts write
   const contactPayload = {
     displayName: d.authorName,
-    source: 'comment_trigger' as const,
+    source: (d.messageType === 'standard_dm' ? 'dm_trigger' : 'comment_trigger') as 'comment_trigger' | 'dm_trigger',
     triggerEventId,
-    externalUserId: `ig_usr_${crypto.randomBytes(4).toString('hex')}`,
+    externalUserId: `${d.platform}_usr_${crypto.randomBytes(4).toString('hex')}`,
   };
 
   // Step 4: Content filter chain (deterministic + optional Gemini review)
@@ -876,7 +946,7 @@ app.post('/api/demo/run-seven-step', async (req: Request, res: Response) => {
         decision,
         confidence: llm.confidence,
         reason: llm.reason,
-        stage: 'llm_review (gemini-helium)',
+        stage: 'llm_review (gemini)',
         llmUsed: true,
       };
     } catch (err) {
@@ -890,13 +960,24 @@ app.post('/api/demo/run-seven-step', async (req: Request, res: Response) => {
     }
   }
 
-  // Step 5: Meta Window Guard (Private Reply: 7d, 1-per-comment, not cross-Page)
-  const windowCheck = checkMetaWindow({
-    messageType: 'private_reply',
-    commentCreatedAtIso: nowIso,
-    isPageToPage: false,
-    alreadyReplied: false,
-  });
+  // Step 5: Platform Window & Capability Guard (INV-2)
+  const windowCheck = isMeta
+    ? checkMetaWindow({
+        messageType: d.messageType,
+        commentCreatedAtIso: d.messageType === 'standard_dm' ? undefined : eventCreatedIso,
+        lastUserMessageAtIso: d.messageType === 'standard_dm' ? eventCreatedIso : undefined,
+        isPageToPage: d.isPageToPage,
+        alreadyReplied: d.alreadyReplied,
+      })
+    : d.messageType === 'comment_reply'
+      ? {
+          allowed: true,
+          reason: `Official ${d.platform} public comment reply tied to user-initiated event (${triggerEventId}).`,
+        }
+      : {
+          allowed: false,
+          reason: `INV-2 blocked: ${d.messageType} is only supported on Meta Messenger/Instagram Graph API, not ${d.platform}.`,
+        };
 
   // Step 6: YouTube PT-day quota check (50 units against 10,000/day pool)
   const quotaCheck = evaluateYouTubeQuota({
@@ -915,14 +996,16 @@ app.post('/api/demo/run-seven-step', async (req: Request, res: Response) => {
     eventId,
     triggerEventId,
     targetCommentId,
+    platform: d.platform,
+    messageType: d.messageType,
     canDispatch,
     externalCommentId,
     steps: [
       {
         index: 1,
-        title: 'Meta-signed comment webhook verified',
+        title: 'Signed webhook payload verified',
         status: sigCheck.valid ? 'pass' : 'fail',
-        detail: `${sigCheck.reason} · ${rawBody.length} bytes · ${sigHeader.slice(0, 20)}...`,
+        detail: `${sigCheck.reason} · ${d.platform} · ${rawBody.length} bytes · ${sigHeader.slice(0, 20)}...`,
       },
       {
         index: 2,
@@ -936,7 +1019,7 @@ app.post('/api/demo/run-seven-step', async (req: Request, res: Response) => {
         index: 3,
         title: 'CRM contact linked with non-null triggerEventId',
         status: matched ? 'pass' : 'blocked',
-        detail: `triggerEventId=${triggerEventId} · contact=${contactPayload.displayName}`,
+        detail: `triggerEventId=${triggerEventId} · contact=${contactPayload.displayName} · source=${contactPayload.source}`,
       },
       {
         index: 4,
@@ -946,7 +1029,7 @@ app.post('/api/demo/run-seven-step', async (req: Request, res: Response) => {
       },
       {
         index: 5,
-        title: 'Meta Window Guard check',
+        title: isMeta ? 'Meta Window Guard check' : 'Platform capability guard check',
         status: windowCheck.allowed ? 'pass' : 'fail',
         detail: windowCheck.reason,
       },
@@ -959,10 +1042,12 @@ app.post('/api/demo/run-seven-step', async (req: Request, res: Response) => {
       {
         index: 7,
         title: 'Outbound reply dispatched & audited',
-        status: canDispatch ? 'pass' : 'blocked',
+        status: canDispatch ? 'pass' : filterResult.decision === 'quarantined' && matched && windowCheck.allowed && quotaCheck.allowed ? 'quarantined' : 'blocked',
         detail: canDispatch
           ? `Dispatched via outbound_actions (sandbox harness) · externalCommentId=${externalCommentId}`
-          : 'Held in outbound_actions — dispatch blocked until all upstream compliance gates pass.',
+          : filterResult.decision === 'quarantined' && matched && windowCheck.allowed && quotaCheck.allowed
+            ? 'Queued in Inbox & Quarantine — awaiting human operator approval before dispatch.'
+            : 'Held in outbound_actions — dispatch blocked until all upstream compliance gates pass.',
       },
     ],
     contactPayload,

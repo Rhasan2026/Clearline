@@ -257,6 +257,24 @@ async function main() {
     assert.equal((xBlocked.data.incidentPayload as { invariantId: string }).invariantId, 'INV-2');
   });
 
+  await apiTest('GET /api/oauth/callback/:provider handles code, escapes errors, and 404s unknown', async () => {
+    const okRes = await fetch(`${BASE}/api/oauth/callback/instagram?code=SECRET_CODE_12345&state=st_abcdef123456`);
+    const okBody = await okRes.text();
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('cache-control'), 'no-store');
+    assert.ok(!okBody.includes('SECRET_CODE_12345'), 'Must never echo raw authorization code');
+    assert.ok(okBody.includes('Instagram Business'));
+
+    const errRes = await fetch(`${BASE}/api/oauth/callback/youtube?error=access_denied&error_description=${encodeURIComponent('<script>alert(1)</script>')}`);
+    const errBody = await errRes.text();
+    assert.equal(errRes.status, 400);
+    assert.ok(!errBody.includes('<script>'), 'Must HTML-escape error_description');
+    assert.ok(errBody.includes('&lt;script&gt;'));
+
+    const badRes = await fetch(`${BASE}/api/oauth/callback/myspace`);
+    assert.equal(badRes.status, 404);
+  });
+
   console.log(`\nLive API Sandbox Integration Suite Complete: ${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exit(1);
 }

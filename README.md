@@ -9,7 +9,7 @@ Clearline helps digital agencies manage social publishing, messaging-window repl
 ## Core Modules
 
 - **Landing Page & Auth (`#/landing`)** — SaaS marketing page, interactive §11.2 compliance decision-tree probe, walkthrough request form, and unified Sign-In / Sign-Up modal (**Google OAuth**, **GitHub OAuth**, **Microsoft OAuth**, **Email/Password**, password reset, and email verification gate).
-- **Overview & 7-Step Demo (`#/overview`)** — Live workspace telemetry, sample agency seeding, and the end-to-end §14.4 seven-step compliance verification pipeline.
+- **Overview & 7-Step Demo (`#/overview`)** — Live workspace telemetry, full 6-platform sample agency seeding (6 encrypted accounts, 4 rules, 4 posts, 3 traceable CRM contacts, 4 deals, 3 outbound audit actions, 2 webhook logs, 1 incident, 3 HRM employees, 3 shifts, 4 tasks, 3 YouTube quota buckets), and the §14.4 seven-step compliance verification pipeline with 4 one-click scenarios (**Happy Path**, **Quarantine**, **Red-Line Block**, **Expired Window**) and optional auto-CRM deal creation.
 - **Analytics & Reports (`#/analytics`)** — Cross-platform KPIs across all 6 supported networks, compliance pass rates, CRM funnel metrics, and CSV exports (formula-injection hardened).
 - **Content Calendar (`#/calendar`)** — Multi-platform post composer, draft/schedule/duplicate workflow, client approval status, and TikTok pre-audit privacy locks (`SELF_ONLY`).
 - **Inbox & Quarantine (`#/inbox`)** — Unified comment/DM inbox, human quarantine approval queue, outbound audit log, and one-click **To CRM** contact conversion.
@@ -141,6 +141,7 @@ npm start
 | `npm run lint:rules` | Lint `firestore.rules` with `@firebase/eslint-plugin-security-rules` |
 | `npm test` | Run sandbox unit & 12/12 static invariant compliance suite |
 | `npm run test:api` | Run live API integration suite against `http://localhost:3000` |
+| `npm run test:proofing` | Run full SMM, CRM, HRM & 4-scenario demo proofing suite |
 | `npm run clean` | Remove `dist/` and `server.js` |
 
 ---
@@ -155,6 +156,7 @@ npm start
 | `POST /api/webhooks/sign-test` | Sandbox webhook signature generator/verifier |
 | `GET /api/oauth/providers` | Configured OAuth provider availability (no secrets returned) |
 | `POST /api/oauth/authorize-url` | Generates server-side OAuth authorization URLs |
+| `GET /api/oauth/callback/:provider` | Safe, HTML-escaped OAuth 2.0 redirect handler (`no-store`, never echoes raw codes) |
 | `POST /api/explorer/youtube-channels` | Server-proxied YouTube Data API v3 lookup |
 | `POST /api/vault/encrypt`, `POST /api/vault/decrypt` | AES-256-GCM token encryption/decryption endpoints |
 | `POST /api/filter/evaluate` | 5-stage content moderation pipeline (optional Gemini Step 4) |
@@ -164,7 +166,7 @@ npm start
 | `POST /api/decision-tree/check` | Live §11.2 refusal boundary evaluator |
 | `POST /api/billing/scan` | Scans billing strings for `INV-0.3` violations |
 | `GET /api/invariants/scan` | Runs the 12-check static repository invariant scanner |
-| `POST /api/demo/run-seven-step` | Executes the §14.4 seven-step compliance verification flow |
+| `POST /api/demo/run-seven-step` | Executes the §14.4 seven-step verification flow across all 6 platforms with scenario controls |
 | `POST /api/leads/demo-request` | Records landing page walkthrough requests |
 | `GET /api/artifacts/:key` | Serves downloadable App Review & blueprint artifacts |
 
@@ -185,8 +187,9 @@ npm start
 │   └── scanner.ts               # 12/12 static invariant scanner
 ├── server.ts                    # Express entry point & Vite dev middleware
 ├── tests/
-│   ├── sandbox.test.ts          # 21 unit & static invariant tests
-│   └── api-integration.test.ts  # Live API integration test suite
+│   ├── sandbox.test.ts          # 21 unit & 12/12 static invariant tests
+│   ├── api-integration.test.ts  # 14 live HTTP API integration tests
+│   └── proofing-e2e.test.ts     # 12 SMM, CRM, HRM & 4-scenario demo proofing tests (47/47 total)
 ├── docs/                        # Refusal rules & App Review screencast scripts
 ├── firestore.rules              # Production deny-by-default multi-tenant Firestore rules
 ├── .github/workflows/           # CI workflow verifying invariants, types, rules, tests & build

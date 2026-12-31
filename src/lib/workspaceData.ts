@@ -129,109 +129,269 @@ export async function bootstrapUserWorkspace(
 
 export async function loadSampleWorkspace(orgId: string, uid: string): Promise<void> {
   try {
-    // Encrypt a synthetic sandbox OAuth token via server vault (zero plaintext stored!)
-    const vaultRes = await fetch('/api/vault/encrypt', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: `oauth_sandbox_${Date.now()}_demo_token` }),
-    });
-    if (!vaultRes.ok) {
-      throw new Error(`Token vault encryption failed (HTTP ${vaultRes.status}).`);
-    }
-    const vault = (await vaultRes.json()) as {
-      accessTokenEnc: string;
-      tokenNonce: string;
-      tokenAuthTag: string;
-      tokenKeyVersion: number;
+    // Encrypt synthetic sandbox OAuth tokens via server vault (zero plaintext stored!)
+    const encryptSandboxToken = async (label: string) => {
+      const vaultRes = await fetch('/api/vault/encrypt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: `oauth_sandbox_${label}_${Date.now()}_demo` }),
+      });
+      if (!vaultRes.ok) {
+        throw new Error(`Token vault encryption failed for ${label} (HTTP ${vaultRes.status}).`);
+      }
+      return (await vaultRes.json()) as {
+        accessTokenEnc: string;
+        tokenNonce: string;
+        tokenAuthTag: string;
+        tokenKeyVersion: number;
+      };
     };
+
+    const [vIg, vFb, vYt, vTt, vLi, vX] = await Promise.all([
+      encryptSandboxToken('ig'),
+      encryptSandboxToken('fb'),
+      encryptSandboxToken('yt'),
+      encryptSandboxToken('tt'),
+      encryptSandboxToken('li'),
+      encryptSandboxToken('x'),
+    ]);
 
     const batch = writeBatch(db);
     const dayPt = getTodayPtClient();
+    const nowMs = Date.now();
 
-    // 1. Sample Social Account (encrypted)
+    // 1. Six encrypted official social accounts (all INV-0.2 vault-compliant)
     const acctIgId = makeId('acc_ig');
-    batch.set(doc(db, 'orgs', orgId, 'socialAccounts', acctIgId), {
-      orgId,
-      platform: 'instagram',
-      externalAccountId: 'ig_biz_178414001234',
-      displayName: '@northstar.studio',
-      accessTokenEnc: vault.accessTokenEnc,
-      tokenNonce: vault.tokenNonce,
-      tokenAuthTag: vault.tokenAuthTag,
-      tokenKeyVersion: vault.tokenKeyVersion,
-      scopes: ['instagram_basic', 'instagram_content_publish', 'instagram_manage_comments', 'instagram_manage_messages'],
-      status: 'active',
-      connectionMode: 'oauth_sandbox',
-      createdBy: uid,
-      createdAt: serverTimestamp(),
-    });
+    const acctFbId = makeId('acc_fb');
+    const acctYtId = makeId('acc_yt');
+    const acctTtId = makeId('acc_tt');
+    const acctLiId = makeId('acc_li');
+    const acctXId = makeId('acc_x');
 
-    // 2. Sample Automation Rule
-    const ruleId = makeId('rule');
-    batch.set(doc(db, 'orgs', orgId, 'automationRules', ruleId), {
-      orgId,
-      name: 'Pricing Inquiry Private Reply',
-      platform: 'instagram',
-      triggerType: 'comment_keyword',
-      keywords: ['pricing', 'quote', 'plans'],
-      actionType: 'private_reply',
-      replyTemplate: 'Thanks for asking about pricing! Here is our agency workspace tier summary.',
-      enabled: true,
-      createdBy: uid,
-      createdAt: serverTimestamp(),
-    });
+    const seedAccounts: Array<{
+      id: string;
+      platform: Platform;
+      externalAccountId: string;
+      displayName: string;
+      scopes: string[];
+      vault: typeof vIg;
+    }> = [
+      { id: acctIgId, platform: 'instagram', externalAccountId: 'ig_biz_178414001234', displayName: '@northstar.studio', scopes: PLATFORM_SCOPES.instagram, vault: vIg },
+      { id: acctFbId, platform: 'facebook', externalAccountId: 'fb_pg_1092837465', displayName: 'Northstar Studio Page', scopes: PLATFORM_SCOPES.facebook, vault: vFb },
+      { id: acctYtId, platform: 'youtube', externalAccountId: 'UCnorthstarAgency01', displayName: 'Northstar Creative Lab', scopes: PLATFORM_SCOPES.youtube, vault: vYt },
+      { id: acctTtId, platform: 'tiktok', externalAccountId: 'tt_open_9918273', displayName: '@northstar.agency', scopes: PLATFORM_SCOPES.tiktok, vault: vTt },
+      { id: acctLiId, platform: 'linkedin', externalAccountId: 'urn:li:organization:8472910', displayName: 'Northstar Digital Group', scopes: PLATFORM_SCOPES.linkedin, vault: vLi },
+      { id: acctXId, platform: 'x', externalAccountId: 'x_usr_55441122', displayName: '@northstarhq', scopes: PLATFORM_SCOPES.x, vault: vX },
+    ];
 
-    // 3. Sample Scheduled Post (pending_client for Portal)
-    const postId = makeId('post');
-    batch.set(doc(db, 'orgs', orgId, 'scheduledPosts', postId), {
-      orgId,
-      socialAccountId: acctIgId,
-      platform: 'instagram',
-      accountName: '@northstar.studio',
-      content: 'How our team structures compliant content calendars across Meta, YouTube, and TikTok without risking account health.',
-      publishAt: `${dayPt}T16:00`,
-      approvalStatus: 'pending_client',
-      tiktokPrivacy: 'NONE',
-      watermarkFreeConfirmed: true,
-      externalPostId: '',
-      createdBy: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    for (const acc of seedAccounts) {
+      batch.set(doc(db, 'orgs', orgId, 'socialAccounts', acc.id), {
+        orgId,
+        platform: acc.platform,
+        externalAccountId: acc.externalAccountId,
+        displayName: acc.displayName,
+        accessTokenEnc: acc.vault.accessTokenEnc,
+        tokenNonce: acc.vault.tokenNonce,
+        tokenAuthTag: acc.vault.tokenAuthTag,
+        tokenKeyVersion: acc.vault.tokenKeyVersion,
+        scopes: acc.scopes,
+        status: 'active',
+        connectionMode: 'oauth_sandbox',
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+      });
+    }
 
-    // 4. Sample CRM Contact & Deal
-    const contactId = makeId('cnt');
-    const triggerId = makeId('trg');
-    batch.set(doc(db, 'orgs', orgId, 'crmContacts', contactId), {
+    // 2. Four multi-platform automation rules
+    const sampleRules: Array<{
+      name: string;
+      platform: Platform;
+      triggerType: 'comment_keyword' | 'dm_keyword';
+      keywords: string[];
+      actionType: 'reply_comment' | 'private_reply' | 'create_lead';
+      replyTemplate: string;
+    }> = [
+      {
+        name: 'IG Pricing Inquiry Private Reply',
+        platform: 'instagram',
+        triggerType: 'comment_keyword',
+        keywords: ['pricing', 'quote', 'plans'],
+        actionType: 'private_reply',
+        replyTemplate: 'Thanks for asking about pricing! Here is our agency workspace tier summary.',
+      },
+      {
+        name: 'YouTube Demo Request Comment Reply',
+        platform: 'youtube',
+        triggerType: 'comment_keyword',
+        keywords: ['demo', 'walkthrough', 'trial'],
+        actionType: 'reply_comment',
+        replyTemplate: 'Appreciate your comment! Book a guided walkthrough from our workspace overview page.',
+      },
+      {
+        name: 'LinkedIn Audit Lead Capture',
+        platform: 'linkedin',
+        triggerType: 'comment_keyword',
+        keywords: ['audit', 'checklist', 'review'],
+        actionType: 'create_lead',
+        replyTemplate: 'Thanks for requesting our App Review checklist—our team will follow up.',
+      },
+      {
+        name: 'FB Support DM Routing',
+        platform: 'facebook',
+        triggerType: 'dm_keyword',
+        keywords: ['support', 'billing', 'seats'],
+        actionType: 'private_reply',
+        replyTemplate: 'Got your message! Seat and billing support is handled directly inside Clearline.',
+      },
+    ];
+    for (const r of sampleRules) {
+      batch.set(doc(db, 'orgs', orgId, 'automationRules', makeId('rule')), {
+        orgId,
+        ...r,
+        enabled: true,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    // 3. Four scheduled posts spanning approval stages & platforms
+    const samplePosts = [
+      {
+        socialAccountId: acctIgId,
+        platform: 'instagram' as Platform,
+        accountName: '@northstar.studio',
+        content: 'How our team structures compliant content calendars across Meta, YouTube, and TikTok without risking account health.',
+        publishAt: `${dayPt}T16:00`,
+        approvalStatus: 'pending_client',
+        tiktokPrivacy: 'NONE',
+        watermarkFreeConfirmed: true,
+        externalPostId: '',
+      },
+      {
+        socialAccountId: acctTtId,
+        platform: 'tiktok' as Platform,
+        accountName: '@northstar.agency',
+        content: 'Behind the scenes: how agency editors confirm watermark-free exports before queuing Direct Post uploads.',
+        publishAt: `${dayPt}T18:30`,
+        approvalStatus: 'draft',
+        tiktokPrivacy: 'SELF_ONLY',
+        watermarkFreeConfirmed: true,
+        externalPostId: '',
+      },
+      {
+        socialAccountId: acctLiId,
+        platform: 'linkedin' as Platform,
+        accountName: 'Northstar Digital Group',
+        content: 'Q1 Platform Readiness Report: zero password storage, raw-body HMAC verification, and traceable CRM leads.',
+        publishAt: `${dayPt}T11:00`,
+        approvalStatus: 'approved',
+        tiktokPrivacy: 'NONE',
+        watermarkFreeConfirmed: true,
+        externalPostId: '',
+      },
+      {
+        socialAccountId: acctYtId,
+        platform: 'youtube' as Platform,
+        accountName: 'Northstar Creative Lab',
+        content: 'Walkthrough: Tracking 10,000/day YouTube PT-day quota buckets inside Clearline.',
+        publishAt: `${dayPt}T09:00`,
+        approvalStatus: 'published',
+        tiktokPrivacy: 'NONE',
+        watermarkFreeConfirmed: true,
+        externalPostId: 'yt_vid_demo_9842',
+      },
+    ];
+    for (const p of samplePosts) {
+      batch.set(doc(db, 'orgs', orgId, 'scheduledPosts', makeId('post')), {
+        orgId,
+        ...p,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // 4. Three traceable CRM Contacts (INV-1) & four Deals across pipeline stages
+    const cnt1Id = makeId('cnt');
+    const cnt2Id = makeId('cnt');
+    const cnt3Id = makeId('cnt');
+    const trg1Id = makeId('trg');
+    const trg2Id = makeId('trg');
+    const trg3Id = makeId('trg');
+
+    batch.set(doc(db, 'orgs', orgId, 'crmContacts', cnt1Id), {
       orgId,
       platform: 'instagram',
       externalUserId: 'ig_usr_88412',
       displayName: 'Elena Rostova',
       source: 'comment_trigger',
-      triggerEventId: triggerId,
+      triggerEventId: trg1Id,
       lastMessage: 'Can you share pricing for the agency workspace?',
       createdAt: serverTimestamp(),
     });
-
-    const dealId = makeId('deal');
-    batch.set(doc(db, 'orgs', orgId, 'crmDeals', dealId), {
+    batch.set(doc(db, 'orgs', orgId, 'crmContacts', cnt2Id), {
       orgId,
-      contactId,
-      contactName: 'Elena Rostova',
-      title: 'Northstar Q1 Retainer',
-      stage: 'proposal',
-      valueCents: 450000,
+      platform: 'youtube',
+      externalUserId: 'yt_ch_31109',
+      displayName: 'Marcus Chen',
+      source: 'comment_trigger',
+      triggerEventId: trg2Id,
+      lastMessage: 'Would love a quick demo of your YouTube quota tracker.',
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'orgs', orgId, 'crmContacts', cnt3Id), {
+      orgId,
+      platform: 'linkedin',
+      externalUserId: 'li_urn_50214',
+      displayName: 'Sora Takahashi',
+      source: 'comment_trigger',
+      triggerEventId: trg3Id,
+      lastMessage: 'Please send over the App Review compliance checklist.',
+      createdAt: serverTimestamp(),
+    });
+
+    const sampleDeals = [
+      { contactId: cnt3Id, contactName: 'Sora Takahashi', title: 'Kestrel Media Audit Prep', stage: 'new', valueCents: 280000 },
+      { contactId: cnt2Id, contactName: 'Marcus Chen', title: 'Channel Ops Team Rollout', stage: 'contacted', valueCents: 360000 },
+      { contactId: cnt1Id, contactName: 'Elena Rostova', title: 'Northstar Q1 Retainer', stage: 'proposal', valueCents: 450000 },
+      { contactId: cnt1Id, contactName: 'Elena Rostova', title: 'Client Portal Onboarding', stage: 'won', valueCents: 180000 },
+    ];
+    for (const deal of sampleDeals) {
+      batch.set(doc(db, 'orgs', orgId, 'crmDeals', makeId('deal')), {
+        orgId,
+        ...deal,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // 5. Three Outbound Audit Actions (sent, quarantined awaiting review, blocked red-line)
+    batch.set(doc(db, 'orgs', orgId, 'outboundActions', makeId('act')), {
+      orgId,
+      actionType: 'private_reply',
+      platform: 'instagram',
+      socialAccountId: acctIgId,
+      triggerEventId: trg1Id,
+      targetCommentId: 'cmt_sample_881',
+      authorName: 'Elena Rostova',
+      messageText: 'Thanks for asking about pricing! Here is our agency workspace tier summary.',
+      windowAllowed: true,
+      windowReason: 'Within Meta 7-day Private Reply window; first reply to this comment.',
+      quotaCost: 0,
+      filterStatus: 'approved',
+      filterReason: 'Clean compliant message approved by deterministic rules.',
+      filterConfidence: 0.96,
+      dispatchStatus: 'sent',
+      externalCommentId: 'ext_ig_sample_4401',
+      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
-    // 5. Sample Quarantined Outbound Action (ready for human review!)
-    const quarantinedId = makeId('act');
-    batch.set(doc(db, 'orgs', orgId, 'outboundActions', quarantinedId), {
+    batch.set(doc(db, 'orgs', orgId, 'outboundActions', makeId('act')), {
       orgId,
       actionType: 'comment_reply',
       platform: 'instagram',
       socialAccountId: acctIgId,
-      triggerEventId: triggerId,
+      triggerEventId: trg1Id,
       targetCommentId: 'cmt_sample_991',
       authorName: 'Jordan Park',
       messageText: 'DM for promo details and our Q1 agency workspace checklist!',
@@ -247,9 +407,64 @@ export async function loadSampleWorkspace(orgId: string, uid: string): Promise<v
       updatedAt: serverTimestamp(),
     });
 
-    // 6. Sample HRM Employee, Shift & Task
-    const empId = makeId('emp');
-    batch.set(doc(db, 'orgs', orgId, 'hrmEmployees', empId), {
+    batch.set(doc(db, 'orgs', orgId, 'outboundActions', makeId('act')), {
+      orgId,
+      actionType: 'comment_reply',
+      platform: 'youtube',
+      socialAccountId: acctYtId,
+      triggerEventId: trg2Id,
+      targetCommentId: 'cmt_sample_772',
+      authorName: 'Marcus Chen',
+      messageText: 'Try our auto-like vote bot booster for instant views!',
+      windowAllowed: true,
+      windowReason: 'Public comment reply tied to user-initiated comment.',
+      quotaCost: 50,
+      filterStatus: 'rejected',
+      filterReason: 'Red-line prohibited pattern blocked: auto like, vote bot (INV-0.1).',
+      filterConfidence: 1,
+      dispatchStatus: 'blocked',
+      externalCommentId: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 6. Webhook logs (valid HMAC 200 + rejected tamper 401) & 1 acknowledged incident
+    batch.set(doc(db, 'orgs', orgId, 'webhookLogs', makeId('wh')), {
+      orgId,
+      platform: 'instagram',
+      eventId: 'evt_sample_ok_101',
+      signatureValid: true,
+      httpStatus: 200,
+      summary: 'INV-6 verified Meta comment webhook (Elena Rostova)',
+      authorName: 'Elena Rostova',
+      commentText: 'Can you share pricing for the agency workspace?',
+      receivedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'orgs', orgId, 'webhookLogs', makeId('wh')), {
+      orgId,
+      platform: 'facebook',
+      eventId: 'evt_sample_401_102',
+      signatureValid: false,
+      httpStatus: 401,
+      summary: 'INV-6 rejected tampered payload: HMAC-SHA256 mismatch before JSON parse',
+      authorName: 'Unverified',
+      commentText: '',
+      receivedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'orgs', orgId, 'incidents', makeId('inc')), {
+      orgId,
+      invariantId: 'INV-6',
+      message: 'Sample security drill: tampered Facebook webhook rejected with HTTP 401 prior to JSON parse.',
+      acknowledged: true,
+      createdAt: serverTimestamp(),
+    });
+
+    // 7. Three HRM Employees, three validated Shifts & four platform-linked Tasks
+    const emp1Id = makeId('emp');
+    const emp2Id = makeId('emp');
+    const emp3Id = makeId('emp');
+
+    batch.set(doc(db, 'orgs', orgId, 'hrmEmployees', emp1Id), {
       orgId,
       fullName: 'Priya Nair',
       roleTitle: 'Social Operations Lead',
@@ -257,29 +472,66 @@ export async function loadSampleWorkspace(orgId: string, uid: string): Promise<v
       active: true,
       createdAt: serverTimestamp(),
     });
+    batch.set(doc(db, 'orgs', orgId, 'hrmEmployees', emp2Id), {
+      orgId,
+      fullName: 'Devon Brooks',
+      roleTitle: 'Compliance Specialist',
+      hourlyRateCents: 7200,
+      active: true,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'orgs', orgId, 'hrmEmployees', emp3Id), {
+      orgId,
+      fullName: 'Hannah Alvarez',
+      roleTitle: 'Community & CRM Coordinator',
+      hourlyRateCents: 4800,
+      active: true,
+      createdAt: serverTimestamp(),
+    });
 
-    const nowMs = Date.now();
     batch.set(doc(db, 'orgs', orgId, 'hrmAttendance', makeId('att')), {
       orgId,
-      employeeId: empId,
+      employeeId: emp1Id,
       employeeName: 'Priya Nair',
       clockInMs: nowMs - 8 * 3600000,
       clockOutMs: nowMs,
       dateLabel: dayPt,
       createdAt: serverTimestamp(),
     });
-
-    batch.set(doc(db, 'orgs', orgId, 'hrmTasks', makeId('tsk')), {
+    batch.set(doc(db, 'orgs', orgId, 'hrmAttendance', makeId('att')), {
       orgId,
-      employeeName: 'Priya Nair',
-      platformLabel: 'TikTok',
-      title: 'Verify creator_info disclosure before Q1 upload',
-      status: 'in_progress',
-      dueDate: dayPt,
+      employeeId: emp2Id,
+      employeeName: 'Devon Brooks',
+      clockInMs: nowMs - 6 * 3600000,
+      clockOutMs: nowMs,
+      dateLabel: dayPt,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'orgs', orgId, 'hrmAttendance', makeId('att')), {
+      orgId,
+      employeeId: emp3Id,
+      employeeName: 'Hannah Alvarez',
+      clockInMs: nowMs - 7.5 * 3600000,
+      clockOutMs: nowMs,
+      dateLabel: dayPt,
       createdAt: serverTimestamp(),
     });
 
-    // 7. Initial YouTube PT-day quota bucket docs
+    const sampleTasks = [
+      { employeeName: 'Priya Nair', platformLabel: 'TikTok', title: 'Verify creator_info disclosure before Q1 upload', status: 'in_progress', dueDate: dayPt },
+      { employeeName: 'Devon Brooks', platformLabel: 'Meta', title: 'Review App Review screencast script for IG & FB', status: 'todo', dueDate: dayPt },
+      { employeeName: 'Hannah Alvarez', platformLabel: 'Instagram', title: 'Approve borderline promo reply in Quarantine queue', status: 'todo', dueDate: dayPt },
+      { employeeName: 'Devon Brooks', platformLabel: 'YouTube', title: 'Confirm PT-day 10k quota alert threshold', status: 'done', dueDate: dayPt },
+    ];
+    for (const t of sampleTasks) {
+      batch.set(doc(db, 'orgs', orgId, 'hrmTasks', makeId('tsk')), {
+        orgId,
+        ...t,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    // 8. Initial YouTube PT-day quota bucket docs
     batch.set(doc(db, 'orgs', orgId, 'quotaUsage', `youtube_${dayPt}_default`), {
       orgId,
       platform: 'youtube',
