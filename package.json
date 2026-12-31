@@ -1,5 +1,5 @@
 {
-  "name": "react-example",
+  "name": "clearline",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "lint:rules": "eslint firestore.rules",
     "test": "tsx tests/sandbox.test.ts",
     "test:api": "tsx tests/api-integration.test.ts"
   },
