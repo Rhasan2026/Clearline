@@ -140,6 +140,13 @@ app.post(
 
 // Standard JSON parser for all non-raw-webhook routes
 app.use(express.json({ limit: '1mb' }));
+app.use((err: unknown, _req: Request, res: Response, next: (e?: unknown) => void) => {
+  if (err instanceof SyntaxError && 'body' in err) {
+    res.status(400).json({ error: 'Invalid JSON request body.' });
+    return;
+  }
+  next(err);
+});
 
 // Public App Review legal pages returning HTTP 200 (§8.1 / §8.2)
 app.get('/privacy', (_req: Request, res: Response) => {
@@ -209,7 +216,19 @@ app.get('/api/oauth/providers', (_req: Request, res: Response) => {
 app.post('/api/oauth/authorize-url', (req: Request, res: Response) => {
   const schema = z.object({
     platform: z.enum(['facebook', 'instagram', 'youtube', 'tiktok', 'linkedin', 'x']),
-    redirectUri: z.string().url().max(300).optional(),
+    redirectUri: z
+      .string()
+      .url()
+      .max(300)
+      .refine((u) => {
+        try {
+          const proto = new URL(u).protocol;
+          return proto === 'http:' || proto === 'https:';
+        } catch {
+          return false;
+        }
+      }, 'Redirect URI must use http or https.')
+      .optional(),
     requestedScopes: z.array(z.string().min(1).max(120)).max(10).optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -217,7 +236,11 @@ app.post('/api/oauth/authorize-url', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Invalid OAuth authorize-URL parameters.' });
     return;
   }
-  res.json(buildOAuthAuthorizeUrl(parsed.data));
+  try {
+    res.json(buildOAuthAuthorizeUrl(parsed.data));
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid OAuth redirectUri.' });
+  }
 });
 
 // Safe OAuth 2.0 Redirect Landing Handler (validates provider, escapes output, never echoes raw auth codes)
@@ -760,13 +783,34 @@ app.post('/api/automations/execute', async (req: Request, res: Response) => {
           reason: `${d.platform} official API does not support automated ${windowType.replace('_', ' ')} dispatch — use public comment reply or CRM lead creation.`,
           hoursElapsed: null,
         }
-      : checkMetaWindow({
-          messageType: windowType,
-          commentCreatedAtIso: eventIso,
-          lastUserMessageAtIso: eventIso,
-          isPageToPage: d.isPageToPage,
-          alreadyReplied: d.alreadyReplied,
-        });
+      : !isMetaPlatform && windowType === 'comment_reply'
+        ? d.isPageToPage
+          ? {
+              allowed: false,
+              rule: `INV-2 (${d.platform} anti-loop)`,
+              reason: `Blocked automated ${d.platform} reply to another page/bot account to prevent reply loops.`,
+              hoursElapsed: d.eventAgeHours,
+            }
+          : d.alreadyReplied
+            ? {
+                allowed: false,
+                rule: `INV-2 (${d.platform} deduplication)`,
+                reason: `Blocked duplicate reply: ${d.platform} event already received an automated response.`,
+                hoursElapsed: d.eventAgeHours,
+              }
+            : {
+                allowed: true,
+                rule: `INV-2 (${d.platform} comment reply)`,
+                reason: `Official ${d.platform} public comment reply allowed for user-initiated event (${triggerEventId}).`,
+                hoursElapsed: d.eventAgeHours,
+              }
+        : checkMetaWindow({
+            messageType: windowType,
+            commentCreatedAtIso: eventIso,
+            lastUserMessageAtIso: eventIso,
+            isPageToPage: d.isPageToPage,
+            alreadyReplied: d.alreadyReplied,
+          });
 
   // Step 5: YouTube PT-day quota check when targeting YouTube (INV-5)
   const quotaCheck =

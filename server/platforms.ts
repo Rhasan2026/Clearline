@@ -275,7 +275,19 @@ export function buildOAuthAuthorizeUrl(params: {
   const rawClientId = process.env[spec.envGroups.clientIdVar]?.trim();
   const configured = isEnvSet(spec.envGroups.clientIdVar) && isEnvSet(spec.envGroups.clientSecretVar);
   const clientId = configured && rawClientId ? rawClientId : `<${spec.envGroups.clientIdVar}>`;
-  const redirectUri = params.redirectUri?.trim() || getDefaultRedirectUri(params.platform);
+  const rawRedirect = params.redirectUri?.trim();
+  let redirectUri = getDefaultRedirectUri(params.platform);
+  if (rawRedirect) {
+    try {
+      const parsedRedirect = new URL(rawRedirect);
+      if (parsedRedirect.protocol !== 'http:' && parsedRedirect.protocol !== 'https:') {
+        throw new Error('OAuth redirectUri must use http or https protocol.');
+      }
+      redirectUri = parsedRedirect.toString();
+    } catch (err) {
+      throw err instanceof Error ? err : new Error('Invalid OAuth redirectUri.');
+    }
+  }
 
   // Enforce minimal allowlisted scopes (never allow arbitrary escalation)
   const requested =

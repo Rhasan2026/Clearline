@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Download, Search, Send, UserPlus, XCircle } from 'lucide-react';
-import type { Organization, OutboundAction, SocialAccount, WebhookLog } from '../lib/types';
-import { createDocInOrg, getTodayPtClient, updateDocInOrg } from '../lib/workspaceData';
+import type { Organization, OutboundAction, QuotaUsage, SocialAccount, WebhookLog } from '../lib/types';
+import { createDocInOrg, getTodayPtClient, updateDocInOrg, upsertQuotaBucket } from '../lib/workspaceData';
 import { buildCsv } from '../lib/csv';
 
 interface Props {
@@ -9,6 +9,7 @@ interface Props {
   accounts: SocialAccount[];
   outboundActions: OutboundAction[];
   webhookLogs: WebhookLog[];
+  quotaUsage?: QuotaUsage[];
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
@@ -17,6 +18,7 @@ export function InboxQuarantineView({
   accounts,
   outboundActions,
   webhookLogs,
+  quotaUsage = [],
   onNotify,
 }: Props) {
   const [tab, setTab] = useState<'quarantine' | 'actions' | 'webhooks'>('quarantine');
@@ -56,18 +58,54 @@ export function InboxQuarantineView({
         (w) =>
           w.eventId.toLowerCase().includes(q) ||
           w.summary.toLowerCase().includes(q) ||
-          w.authorName.toLowerCase().includes(q),
+          w.authorName.toLowerCase().includes(q) ||
+          w.platform.toLowerCase().includes(q),
       )
     : webhookLogs;
 
   async function handleQuarantineDecision(action: OutboundAction, decision: 'approved' | 'rejected') {
+    if (action.dispatchStatus === 'sent') {
+      onNotify('This action has already been dispatched and is locked in the audit log.', 'err');
+      return;
+    }
     if (decision === 'approved' && !action.windowAllowed) {
       onNotify(
-        `Cannot dispatch: Meta Window Guard rejected this item (${action.windowReason || 'outside allowed window'}).`,
+        `Cannot dispatch: Window Guard rejected this item (${action.windowReason || 'outside allowed window'}).`,
         'err',
       );
       return;
     }
+
+    let ytNextUsed: number | null = null;
+    let ytLimit = 10000;
+    if (decision === 'approved' && action.platform === 'youtube' && action.actionType === 'comment_reply') {
+      const dayPt = getTodayPtClient();
+      const usedDefault = quotaUsage.find((b) => b.bucket === 'default' && b.dayPt === dayPt)?.unitsUsed ?? 0;
+      try {
+        const qRes = await fetch('/api/guards/quota', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: 'comments.insert',
+            callsCount: 1,
+            currentUsedDefault: usedDefault,
+            currentUsedSearch: 0,
+            currentUsedVideosInsert: 0,
+          }),
+        });
+        const qData = (await qRes.json()) as { allowed: boolean; afterUsed: number; limit: number; reason: string; error?: string };
+        if (!qRes.ok || !qData.allowed) {
+          onNotify(qData.error || qData.reason, 'err');
+          return;
+        }
+        ytNextUsed = qData.afterUsed;
+        ytLimit = qData.limit;
+      } catch {
+        onNotify('Could not verify YouTube daily quota before releasing reply.', 'err');
+        return;
+      }
+    }
+
     try {
       const extId =
         decision === 'approved' ? `ext_rel_${action.platform}_${Date.now().toString(36)}` : '';
@@ -80,6 +118,9 @@ export function InboxQuarantineView({
         dispatchStatus: decision === 'approved' ? 'sent' : 'blocked',
         externalCommentId: extId,
       });
+      if (ytNextUsed !== null) {
+        await upsertQuotaBucket(org.id, 'default', ytNextUsed, ytLimit);
+      }
       onNotify(
         decision === 'approved'
           ? `Approved and dispatched (${extId}).`
@@ -188,7 +229,10 @@ export function InboxQuarantineView({
           platform: item.platform,
           externalUserId: item.targetCommentId || '',
           displayName: (item.authorName || 'Social Contact').slice(0, 120),
-          source: item.actionType === 'private_reply' ? 'comment_trigger' : 'dm_trigger',
+          source:
+            item.actionType === 'comment_reply' || item.actionType === 'private_reply'
+              ? 'comment_trigger'
+              : 'manual',
           triggerEventId: item.triggerEventId,
           lastMessage: item.messageText.slice(0, 500),
         },

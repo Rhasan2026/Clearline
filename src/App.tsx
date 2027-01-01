@@ -379,6 +379,9 @@ export default function App() {
   const activeItem = NAV_ITEMS.find((i) => i.id === activeNav) || NAV_ITEMS[0];
   const activeGroup = NAV_GROUPS.find((g) => g.items.some((i) => i.id === activeNav));
   const quarantinedCount = outboundActions.filter((a) => a.filterStatus === 'quarantined').length;
+  const currentRole =
+    members.find((m) => m.uid === user.uid)?.role ??
+    (org.ownerUid === user.uid ? 'owner' : 'agent');
   const userInitials = (user.displayName || user.email || 'U')
     .split(/[\s.@_-]+/)
     .filter(Boolean)
@@ -560,7 +563,7 @@ export default function App() {
 
           <div className="flex items-center gap-4 shrink-0">
             <span className="hidden sm:inline text-xs font-medium text-slate-500 capitalize whitespace-nowrap">
-              {org.subscriptionTier} plan
+              {org.subscriptionTier} plan · {currentRole}
             </span>
             <button
               type="button"
@@ -644,6 +647,7 @@ export default function App() {
               accounts={accounts}
               outboundActions={outboundActions}
               webhookLogs={webhookLogs}
+              quotaUsage={quotaUsage}
               onNotify={notify}
             />
           )}

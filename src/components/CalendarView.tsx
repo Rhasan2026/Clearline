@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CalendarDays, Copy, Pencil, Send, Trash2, Check, X } from 'lucide-react';
 import type {
   ApprovalStatus,
@@ -32,13 +32,19 @@ export function CalendarView({ org, uid, posts, accounts, quotaUsage, onNotify }
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [accountName, setAccountName] = useState('');
   const [content, setContent] = useState('');
-  const [publishAt, setPublishAt] = useState('2026-12-31T15:00');
+  const [publishAt, setPublishAt] = useState(() => `${getTodayPtClient()}T15:00`);
   const [tiktokPrivacy, setTiktokPrivacy] = useState<'SELF_ONLY' | 'PUBLIC_TO_EVERYONE' | 'MUTUAL_FOLLOW_FRIENDS'>(
     org.tiktokAuditState === 'unaudited' ? 'SELF_ONLY' : 'PUBLIC_TO_EVERYONE',
   );
   const [hasWatermark, setHasWatermark] = useState(false);
   const [saving, setSaving] = useState(false);
   const [publishingId, setPublishingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (org.tiktokAuditState === 'unaudited') {
+      setTiktokPrivacy('SELF_ONLY');
+    }
+  }, [org.tiktokAuditState]);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
@@ -50,6 +56,7 @@ export function CalendarView({ org, uid, posts, accounts, quotaUsage, onNotify }
   const filteredPosts = filter === 'all' ? posts : posts.filter((p) => p.approvalStatus === filter);
 
   const dayPt = getTodayPtClient();
+  const ytDefaultUsed = quotaUsage.find((q) => q.bucket === 'default' && q.dayPt === dayPt)?.unitsUsed ?? 0;
   const ytVideosUsed = quotaUsage.find((q) => q.bucket === 'videos_insert' && q.dayPt === dayPt)?.unitsUsed ?? 0;
 
   async function createPostWithStatus(initialStatus: 'pending_client' | 'draft') {
@@ -169,7 +176,7 @@ export function CalendarView({ org, uid, posts, accounts, quotaUsage, onNotify }
           body: JSON.stringify({
             method: 'videos.insert',
             callsCount: 1,
-            currentUsedDefault: 0,
+            currentUsedDefault: ytDefaultUsed,
             currentUsedSearch: 0,
             currentUsedVideosInsert: ytVideosUsed,
           }),
@@ -282,6 +289,29 @@ export function CalendarView({ org, uid, posts, accounts, quotaUsage, onNotify }
     if (!editContent.trim()) {
       onNotify('Post content cannot be empty.', 'err');
       return;
+    }
+    const existing = posts.find((p) => p.id === postId);
+    if (existing?.platform === 'tiktok') {
+      try {
+        const checkRes = await fetch('/api/guards/tiktok', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tiktokAuditState: org.tiktokAuditState,
+            requestedPrivacy: existing.tiktokPrivacy === 'NONE' ? 'SELF_ONLY' : existing.tiktokPrivacy,
+            hasWatermarkOrOverlay: !existing.watermarkFreeConfirmed,
+            caption: editContent.trim(),
+          }),
+        });
+        const check = (await checkRes.json()) as { allowed: boolean; violations: string[]; error?: string };
+        if (!checkRes.ok || !check.allowed) {
+          onNotify(check.error || check.violations.join(' '), 'err');
+          return;
+        }
+      } catch {
+        onNotify('Could not verify TikTok compliance rules.', 'err');
+        return;
+      }
     }
     try {
       await updateDocInOrg(org.id, 'scheduledPosts', postId, {

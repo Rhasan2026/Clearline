@@ -312,6 +312,7 @@ export function CrmKanbanView({ org, contacts, deals, onNotify }: Props) {
             <input
               type="number"
               min={0}
+              step="0.01"
               value={newValue}
               onChange={(e) => setNewValue(e.target.value)}
               className="mt-1 w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-md"
@@ -363,6 +364,7 @@ export function CrmKanbanView({ org, contacts, deals, onNotify }: Props) {
                             <input
                               type="number"
                               min={0}
+                              step="0.01"
                               value={editValue}
                               onChange={(e) => setEditValue(e.target.value)}
                               className="w-full px-2 py-1 text-xs font-mono bg-white border border-slate-300 rounded"

@@ -323,6 +323,7 @@ export function HrmPayrollView({ org, employees, attendance, tasks, onNotify }: 
             <input
               type="number"
               min={0}
+              step="0.01"
               placeholder="$/hr"
               value={empRate}
               onChange={(e) => setEmpRate(e.target.value)}

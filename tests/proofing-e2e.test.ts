@@ -256,7 +256,7 @@ async function main() {
     assert.ok(workspaceText.includes("stage: 'new'") && workspaceText.includes("stage: 'contacted'") && workspaceText.includes("stage: 'proposal'") && workspaceText.includes("stage: 'won'"));
   });
 
-  await proof('CORE', 'All key public & auth routes respond cleanly (favicon, privacy, data-deletion, oauth callback)', async () => {
+  await proof('CORE', 'All key public & auth routes respond cleanly (favicon, privacy, data-deletion)', async () => {
     const [fav, priv, del] = await Promise.all([
       fetch(`${BASE}/favicon.ico`),
       fetch(`${BASE}/privacy`),
@@ -265,6 +265,220 @@ async function main() {
     assert.equal(fav.status, 200);
     assert.equal(priv.status, 200);
     assert.equal(del.status, 200);
+  });
+
+  // --- Real-Time 6-Platform Matrix & Security Proofing ---
+  console.log('\n--- Real-Time 6-Platform Matrix & Security Proofing ---');
+  const ALL_PLATFORMS = ['instagram', 'facebook', 'youtube', 'tiktok', 'linkedin', 'x'] as const;
+
+  await proof('SMM', 'Live OAuth authorize-url & callback work for all 6 platforms with PKCE and escape protection', async () => {
+    for (const platform of ALL_PLATFORMS) {
+      const authRes = await postJson('/api/oauth/authorize-url', {
+        platform,
+        requestedScopes: ['admin:all', 'write:passwords'],
+      });
+      assert.equal(authRes.status, 200, `${platform} authorize-url failed`);
+      assert.ok(String(authRes.data.authorizationUrl).startsWith('https://'));
+      const scopes = authRes.data.scopes as string[];
+      assert.ok(!scopes.includes('admin:all'), `${platform} allowed escalated scope`);
+      if (platform === 'youtube' || platform === 'tiktok' || platform === 'x') {
+        assert.equal(authRes.data.pkceMethod, 'S256', `${platform} missing PKCE S256`);
+      }
+
+      const cbRes = await fetch(`${BASE}/api/oauth/callback/${platform}?code=secret_code_${platform}&state=st_1234567890abcdef`);
+      assert.equal(cbRes.status, 200, `${platform} callback failed`);
+      assert.equal(cbRes.headers.get('cache-control'), 'no-store');
+      const html = await cbRes.text();
+      assert.ok(!html.includes(`secret_code_${platform}`), `${platform} callback leaked raw auth code`);
+    }
+
+    // Reject non-HTTP redirectUri schemes
+    for (const badUri of ['javascript:alert(1)', 'ftp://evil.example/cb']) {
+      const bad = await postJson('/api/oauth/authorize-url', {
+        platform: 'instagram',
+        redirectUri: badUri,
+      });
+      assert.equal(bad.status, 400, `Expected 400 for redirectUri=${badUri}`);
+    }
+
+    // Unknown provider returns 404; XSS in error_description is escaped
+    const unknownCb = await fetch(`${BASE}/api/oauth/callback/myspace`);
+    assert.equal(unknownCb.status, 404);
+    const xssCb = await fetch(`${BASE}/api/oauth/callback/instagram?error=access_denied&error_description=${encodeURIComponent('<script>alert(1)</script>')}`);
+    assert.equal(xssCb.status, 400);
+    const xssHtml = await xssCb.text();
+    assert.ok(!xssHtml.includes('<script>alert(1)</script>'));
+    assert.ok(xssHtml.includes('&lt;script&gt;'));
+  });
+
+  await proof('SMM', 'Live /api/automations/execute matrix passes across all 6 platforms, anti-loop, dedup & quota', async () => {
+    for (const platform of ALL_PLATFORMS) {
+      const ruleAction = platform === 'instagram' || platform === 'facebook' ? 'private_reply' : 'reply_comment';
+      const ok = await postJson('/api/automations/execute', {
+        platform,
+        triggerType: 'comment_keyword',
+        authorName: 'Alex Rivera',
+        messageText: 'Can you share pricing for our agency team?',
+        eventAgeHours: 0.5,
+        rules: [
+          {
+            id: `rule_${platform}`,
+            name: `${platform} pricing`,
+            platform,
+            triggerType: 'comment_keyword',
+            enabled: true,
+            keywords: ['pricing'],
+            actionType: ruleAction,
+            replyTemplate: 'Thanks for asking! Here is our agency workspace pricing overview.',
+          },
+        ],
+      });
+      assert.equal(ok.status, 200, `${platform} execute HTTP error`);
+      assert.equal(ok.data.matched, true, `${platform} did not match rule`);
+      assert.equal(ok.data.canDispatch, true, `${platform} should dispatch cleanly`);
+      assert.ok(String(ok.data.externalCommentId).startsWith(`ext_${platform}_`));
+
+      // Anti-loop check (page-to-page)
+      const loop = await postJson('/api/automations/execute', {
+        platform,
+        triggerType: 'comment_keyword',
+        authorName: 'Other Page',
+        messageText: 'pricing please',
+        isPageToPage: true,
+        rules: [
+          {
+            id: `rule_${platform}`,
+            name: `${platform} pricing`,
+            platform,
+            triggerType: 'comment_keyword',
+            enabled: true,
+            keywords: ['pricing'],
+            actionType: ruleAction,
+            replyTemplate: 'Thanks for asking! Here is our agency workspace pricing overview.',
+          },
+        ],
+      });
+      assert.equal(loop.data.canDispatch, false, `${platform} must block page-to-page loops`);
+
+      // Dedup check (alreadyReplied)
+      const dup = await postJson('/api/automations/execute', {
+        platform,
+        triggerType: 'comment_keyword',
+        authorName: 'Repeat User',
+        messageText: 'pricing please',
+        alreadyReplied: true,
+        rules: [
+          {
+            id: `rule_${platform}`,
+            name: `${platform} pricing`,
+            platform,
+            triggerType: 'comment_keyword',
+            enabled: true,
+            keywords: ['pricing'],
+            actionType: ruleAction,
+            replyTemplate: 'Thanks for asking! Here is our agency workspace pricing overview.',
+          },
+        ],
+      });
+      assert.equal(dup.data.canDispatch, false, `${platform} must block duplicate replies`);
+    }
+
+    // Non-Meta private_reply capability block
+    const nonMetaPriv = await postJson('/api/automations/execute', {
+      platform: 'linkedin',
+      triggerType: 'comment_keyword',
+      authorName: 'Morgan',
+      messageText: 'pricing',
+      rules: [
+        {
+          id: 'rule_li',
+          name: 'LI Private',
+          platform: 'linkedin',
+          triggerType: 'comment_keyword',
+          enabled: true,
+          keywords: ['pricing'],
+          actionType: 'private_reply',
+          replyTemplate: 'Here is our pricing guide.',
+        },
+      ],
+    });
+    assert.equal(nonMetaPriv.data.canDispatch, false);
+    assert.equal((nonMetaPriv.data.incidentPayload as { invariantId: string }).invariantId, 'INV-2');
+
+    // YouTube PT-day quota boundary (9950 passes, 9960 blocks with INV-5)
+    const ytRule = [
+      {
+        id: 'rule_yt',
+        name: 'YT Reply',
+        platform: 'youtube',
+        triggerType: 'comment_keyword',
+        enabled: true,
+        keywords: ['guide'],
+        actionType: 'reply_comment',
+        replyTemplate: 'Here is our setup guide!',
+      },
+    ];
+    const ytPass = await postJson('/api/automations/execute', {
+      platform: 'youtube',
+      triggerType: 'comment_keyword',
+      authorName: 'Creator',
+      messageText: 'Send the guide',
+      currentYoutubeUsedDefault: 9950,
+      rules: ytRule,
+    });
+    assert.equal(ytPass.data.canDispatch, true);
+    const ytBlock = await postJson('/api/automations/execute', {
+      platform: 'youtube',
+      triggerType: 'comment_keyword',
+      authorName: 'Creator',
+      messageText: 'Send the guide',
+      currentYoutubeUsedDefault: 9960,
+      rules: ytRule,
+    });
+    assert.equal(ytBlock.data.canDispatch, false);
+    assert.equal((ytBlock.data.incidentPayload as { invariantId: string }).invariantId, 'INV-5');
+
+    // Lead-only rule creates traceable contact without dispatching outbound reply
+    const leadOnly = await postJson('/api/automations/execute', {
+      platform: 'x',
+      triggerType: 'comment_keyword',
+      authorName: 'Sam Lee',
+      messageText: 'Interested in enterprise pricing',
+      rules: [
+        {
+          id: 'rule_x_lead',
+          name: 'X Lead',
+          platform: 'x',
+          triggerType: 'comment_keyword',
+          enabled: true,
+          keywords: ['enterprise'],
+          actionType: 'create_lead',
+          replyTemplate: 'Lead capture only',
+        },
+      ],
+    });
+    assert.equal(leadOnly.data.matched, true);
+    assert.equal(leadOnly.data.canDispatch, false);
+    assert.ok(String((leadOnly.data.contactPayload as { triggerEventId: string }).triggerEventId).startsWith('trg_'));
+  });
+
+  await proof('CORE', 'Malformed JSON returns clean JSON 400 and firestore.rules enforces full RBAC matrix', async () => {
+    const badJsonRes = await fetch(`${BASE}/api/guards/window`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid-json',
+    });
+    assert.equal(badJsonRes.status, 400);
+    assert.ok((badJsonRes.headers.get('content-type') || '').includes('application/json'));
+    const badJsonBody = (await badJsonRes.json()) as { error?: string };
+    assert.ok(Boolean(badJsonBody.error));
+
+    const rulesText = fs.readFileSync(path.join(process.cwd(), 'firestore.rules'), 'utf8');
+    assert.ok(rulesText.includes("getMemberRole(orgId) in ['owner', 'manager', 'hr']"));
+    assert.ok(rulesText.includes("hasOnly(['approvalStatus', 'updatedAt'])"));
+    assert.ok(rulesText.includes('isVerified()'));
+    assert.ok(rulesText.includes("d.actionType in ['comment_reply', 'private_reply', 'publish']"));
+    assert.ok(rulesText.includes("existing().dispatchStatus != 'sent'"));
   });
 
   console.log(`\nFull-Platform Proofing Suite Complete: ${passed} passed, ${failed} failed\n`);
